@@ -37,13 +37,26 @@ description: Windows Native PE 付费墙补丁闭环（PE32/PE32+、x86/x64、UI
 | 仅主 `.exe` + 常规 `.dll` | **Native PE** | 本技能 |
 | 任务管理器进程名带 `(32 位)` | x86 / 否则 x64 | 决定 PE32 / PE32+ |
 
+## 0. 工具链自检与补齐（新机器先做这一步）
+
+技能只带脚本，不带第三方工具。换机器后先跑自检，缺什么补什么：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install-toolchain.ps1            # 检查 + 补齐必需工具
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install-toolchain.ps1 -VerifyOnly  # 只检查
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install-toolchain.ps1 -WithGhidra  # 另装 Ghidra(约 550MB)
+```
+
+脚本会检测并安装：Python ≥3.9（优先用 DSH 自带运行时）、Sysinternals `strings`、`radare2`、OpenJDK 21、`jadx`、`apktool`、`x64dbg`、可选 `ghidra`；并自动写入用户 `PATH` 与 `JAVA_HOME`。已有的工具不会重装，**幂等**。网络受限时可加 `-Proxy http://127.0.0.1:7890`。
+
+> `dumpbin`/`objdump` 无需单独装：`rabin2 -I -S -i -z` 与 `radare2` 覆盖同等能力；Ghidra 非必需。
+
 ## 工具准备
 
 ```powershell
-python --version                    # 3.9+；脚本只用标准库，无 pip 依赖
-python scripts\patcher_win.py selftest   # 应输出 selftest ok
-# 可选：反编译工具
-where.exe dumpbin objdump strings 2>$null
+$PY = "$env:LOCALAPPDATA\Programs\DeepSeek Harness\resources\app\runtime\primary-runtime\dependencies\python\python.exe"   # DSH 自带 3.12；无 DSH 时用 python 3.9+
+& $PY scripts\patcher_win.py selftest   # 应输出 selftest ok
+where.exe strings radare2 rabin2 jadx apktool java 2>$null
 ```
 
 `verify-ui-win.py` 走 PowerShell + .NET `System.Windows.Automation`，无外部依赖。

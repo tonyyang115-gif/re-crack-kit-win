@@ -118,7 +118,7 @@ switch ($Mode) {
 
 
 def _ps_quote(v: str) -> str:
-    return "'" + v.replace("'", "''") + "'"
+    return v.replace("'", "''")
 
 
 def run_ps(args: list[str], timeout: float = 60) -> str:
