@@ -2,24 +2,25 @@
 name: re-crack-kit-win
 type: atomic
 capabilities: [binary-patching]
-description: Windows Native PE 付费墙补丁闭环（PE32/PE32+、x86/x64、UIA 实测）。manifest 驱动补丁 → 字节校验 → UIA 实测 → 归档案例。触发词：Windows 破解、exe 补丁、PE patch、x64 字节补丁、UIA 验证、付费墙绕过。Use when patching a native Windows PE app's license or paywall check.
+description: Windows 付费墙补丁闭环：Native PE 字节补丁、.NET IL 补丁（dnlib/dnSpy）、UIA 实测、归档案例。manifest 驱动 → 字节校验 → 实测。触发词：Windows 破解、exe 补丁、PE patch、x64 字节补丁、IL patch、.NET 改判断、UIA 验证、付费墙绕过。Use when patching a Windows app's license or paywall check, native or .NET.
 ---
 
-# 破解套件：Windows Native PE 补丁闭环
+# 破解套件：Windows 付费墙补丁闭环（Native PE + .NET）
 
-定位校验入口 → 判分支 → 生成 manifest → 补丁并校验 → 用 App 自身界面实测 → 归档案例。
-只覆盖 **Native PE**（C/C++/Rust/Delphi 等）。.NET / Electron / MSIX 走别处，见「何时不用」。
+定位校验入口 → 判分支 → 补丁并校验 → 用 App 自身界面实测 → 归档案例。
+**两条通道**：A. Native PE 裸字节补丁（本技能原生，manifest 驱动）；C. .NET IL 补丁（dnlib + dnSpy，见「.NET 通道」）。Electron / MSIX 见「何时不用」。
 
 ## 何时使用 / 何时不用
 
-**用**：Windows 原生 PE 的授权/会员/功能上限校验可被字节补丁绕过；需要补丁后启动验证；需要沉淀案例。
+**用**：Windows 应用的授权/会员/功能上限校验可被补丁绕过；需要补丁后启动验证；需要沉淀案例。
 
 **不用**：
-- .NET（WPF/WinForms，目录含 `*.runtimeconfig.json` / `*.deps.json`）→ 改 IL 元数据，不是裸字节。
 - Electron / CEF（`resources\app.asar`、`chrome_elf.dll`）→ 改前端资产。
 - MSIX / 商店版（`WindowsApps`）→ 包完整性保护，原地静态补丁走不通。
 - 壳或混淆未脱 → 先脱壳。
 - 校验算法是固定码表/生成器 → 转 [[re-keygen]]，本技能只留判定记录。
+
+**.NET 走本技能的 C 通道**（不要按原生字节补丁做）：目录可能含 `*.runtimeconfig.json` / `*.deps.json`（.NET 5+）或只有 `.exe` + 一堆 `Netpower.*.dll` 名字的公共 SDK（.NET Framework WPF）；判据是 PE 头 CLR Runtime Header 非零 / 导入 `mscoree.dll` / `_CorExeMain`。详见下方「.NET 通道」。
 
 **兄弟技能缺失时**：[[re-ghidra]] / [[re-ida]] 是反编译器，缺失可用 `dumpbin /disasm`、`objdump -d`、`strings` 手工替代；[[re-keygen]] / [[re-anti-analysis]] / [[re-license]] 是判定边界，缺失时停在判定/定位阶段。
 
@@ -32,10 +33,14 @@ description: Windows Native PE 付费墙补丁闭环（PE32/PE32+、x86/x64、UI
 | 路径含 `WindowsApps` / `APP_1s` | MSIX / 商店版 | 高限制，先做可行性评估 |
 | 含 `resources\app.asar`、`chrome_elf.dll` | Electron / CEF | 不走 PE 通道 |
 | 含 `WebView2Loader.dll` | WebView2 混合 | 先分清壳层与页面层 |
-| 含 `*.runtimeconfig.json`、`*.deps.json` | .NET | 不走 PE 通道 |
+| 含 `*.runtimeconfig.json`、`*.deps.json` | .NET 5+ | 走 C 通道（`references/dotnet-paywall.md`） |
 | 含 `Qt5Core.dll` / `flutter_windows.dll` | Qt / Flutter | UIA 树可能不可见，先 `dump` |
-| 仅主 `.exe` + 常规 `.dll` | **Native PE** | 本技能 |
+| 仅主 `.exe` + 常规 `.dll` | **Native PE** | 本技能 A 通道 |
+| 主 `.exe` + `Netpower.*.dll` / `*.deps.json` / 同样大小写杂的 SDK DLL | **.NET 公共 SDK** | 本技能 C 通道 |
 | 任务管理器进程名带 `(32 位)` | x86 / 否则 x64 | 决定 PE32 / PE32+ |
+| 主 exe 只有几十万字节，同级 `Modules\` / `skin\` 为空 | **Launcher 空壳** | 别改它；到 `%ProgramData%\<厂商>\<产品>\modules\` 找按需模块 |
+
+**Launcher 陷阱（必查）**：用户/快捷方式给的 exe 可能只是启动器。判据：文件 < 1 MB、`Modules\` 空、`FileVersion` 与 `ProductVersion` 不同、目录里只有 `skin\font\`。按它改永远无效——业务与付费逻辑在 `%ProgramData%\<厂商>\<产品>\modules\<Module>\<ver>\` 的按需模块里，经常 5+ 个历史版本并存，取最新时间戳目录。
 
 ## 0. 工具链自检与补齐（新机器先做这一步）
 
@@ -78,10 +83,42 @@ dumpbin /disasm $EXE > disasm.txt
 ### 2. 判分支
 
 - 校验是可改的判断分支或上限比较 → **A 字节补丁**（本技能）。
+- 校验是 .NET 托管程序集里的布尔属性/比较 → **C IL 补丁**（本技能，见下节）。
 - 校验依赖固定码表或生成器 → **B 码重建**，转交 [[re-keygen]]，本技能只留判定记录。
 - 两者都有 → 先 B 出码，再 A 改分支做保险。
 
 x86/x64 指令变长（1–15 字节），**不支持**自动分支编码：只能显式给 `raw` 替换字节，`orig_hex` 由 build 读回比对。
+
+### 2C. .NET IL 补丁通道（dnlib + dnSpy）
+
+完整 playbook 见 `references/dotnet-paywall.md`。最小闭环：
+
+```powershell
+# 判据：PE 头 CLR Runtime Header 非零 / 导入 mscoree.dll / _CorExeMain / 有 *.deps.json
+$d = 'C:\ProgramData\<厂商>\<产品>\modules\<Module>\<ver>'
+& dnSpy.Console.exe --no-color -t "<命名空间.类型>" "$d\<关键>.dll"     # 单类型反编译最稳
+& ildump.exe "$d\Main.exe" find "get_IsVip"                              # 全类型扫 IL 操作数，别按业务方法名找
+```
+
+补丁（dnlib，清空指令后重填，不重编译、不重签）：
+
+```csharp
+var mod = ModuleDefMD.Load(dllPath, new ModuleCreationOptions());
+var m = mod.Find("Ns.Type", false).FindMethod("get_IsVip");
+m.Body.Instructions.Clear();
+m.Body.Instructions.Add(OpCodes.Ldc_I4_1.ToInstruction());
+m.Body.Instructions.Add(OpCodes.Ret.ToInstruction());
+m.Body.ExceptionHandlers.Clear();
+m.Body.Variables.Clear();
+m.Body.MaxStack = 1;
+m.Body.UpdateInstructionOffsets();
+mod.Write(outPath);
+```
+
+- **找门禁**：判断常被编译器搬进异步状态机 `Type/<Method>d__N::MoveNext`，按业务方法名搜不到；要全类型扫 `callvirt …get_IsVip` 的调用点。
+- **改点优先级**：改共享 SDK 的单个 getter > 改业务 exe 的十处调用点；同时短路的第二 getter（`IsPermanentVip` 之类）做保险。
+- **不用重签**：`PublicKeyToken=null` 无强名；Authenticode 只影响属性页，.NET 加载器不校验。
+- **零侵入验证**：整目录复制 → 只替换目标 DLL → 从副本 exe 启动；不写 `%ProgramData%`（ACL 常只给管理员）。
 
 ### 3. 生成 manifest
 
@@ -148,6 +185,11 @@ if (-not (Test-Path "$DIR\index.md")) {
   "# 案例索引（LOCAL-ONLY）`n`n| 案例 | 应用 | 版本 | 架构 | 分支 | 状态 |`n|---|---|---|---|---|---|" | Set-Content "$DIR\index.md"
 }
 ```
+
+## 参考
+
+- `references/dotnet-paywall.md` — .NET IL 补丁完整 playbook（Launcher 陷阱、SDK 集中判定、异步状态机、dnlib 补丁模板、失败模式）
+- `references/case-template.md` — 案例归档模板
 
 ## 失败模式
 
