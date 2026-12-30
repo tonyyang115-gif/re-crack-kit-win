@@ -2,20 +2,19 @@
 name: re-crack-kit-win
 type: atomic
 capabilities: [binary-patching]
-description: Windows 付费墙补丁闭环：Native PE 字节补丁、.NET IL 补丁（dnlib/dnSpy）、UIA 实测、归档案例。manifest 驱动 → 字节校验 → 实测。触发词：Windows 破解、exe 补丁、PE patch、x64 字节补丁、IL patch、.NET 改判断、UIA 验证、付费墙绕过。Use when patching a Windows app's license or paywall check, native or .NET.
+description: Windows 付费墙补丁闭环：Native PE 字节补丁、.NET IL 补丁（dnlib/dnSpy）、Electron/asar 补丁、UIA/CDP 实测、归档案例。manifest 驱动 → 字节校验 → 实测。触发词：Windows 破解、exe 补丁、PE patch、x64 字节补丁、IL patch、.NET 改判断、Electron 破解、asar 补丁、UIA 验证、付费墙绕过。Use when patching a Windows app's license or paywall check, native, .NET, or Electron.
 ---
 
-# 破解套件：Windows 付费墙补丁闭环（Native PE + .NET）
+# 破解套件：Windows 付费墙补丁闭环（Native PE + .NET + Electron）
 
 定位校验入口 → 判分支 → 补丁并校验 → 用 App 自身界面实测 → 归档案例。
-**两条通道**：A. Native PE 裸字节补丁（本技能原生，manifest 驱动）；C. .NET IL 补丁（dnlib + dnSpy，见「.NET 通道」）。Electron / MSIX 见「何时不用」。
+**三条通道**：A. Native PE 裸字节补丁（本技能原生，manifest 驱动）；C. .NET IL 补丁（dnlib + dnSpy，见「.NET 通道」）；D. Electron / asar 补丁（见「Electron 通道」）。MSIX 见「何时不用」。
 
 ## 何时使用 / 何时不用
 
 **用**：Windows 应用的授权/会员/功能上限校验可被补丁绕过；需要补丁后启动验证；需要沉淀案例。
 
 **不用**：
-- Electron / CEF（`resources\app.asar`、`chrome_elf.dll`）→ 改前端资产。
 - MSIX / 商店版（`WindowsApps`）→ 包完整性保护，原地静态补丁走不通。
 - 壳或混淆未脱 → 先脱壳。
 - 校验算法是固定码表/生成器 → 转 [[re-keygen]]，本技能只留判定记录。
@@ -31,7 +30,7 @@ description: Windows 付费墙补丁闭环：Native PE 字节补丁、.NET IL �
 | 线索 | 类别 | 路由 |
 | :--- | :--- | :--- |
 | 路径含 `WindowsApps` / `APP_1s` | MSIX / 商店版 | 高限制，先做可行性评估 |
-| 含 `resources\app.asar`、`chrome_elf.dll` | Electron / CEF | 不走 PE 通道 |
+| 含 `resources\app.asar`、`chrome_elf.dll` | Electron / CEF | 本技能 D 通道：改 asar 内 renderer 明文 JS（`references/electron-asar.md`） |
 | 含 `WebView2Loader.dll` | WebView2 混合 | 先分清壳层与页面层 |
 | 含 `*.runtimeconfig.json`、`*.deps.json` | .NET 5+ | 走 C 通道（`references/dotnet-paywall.md`） |
 | 含 `Qt5Core.dll` / `flutter_windows.dll` | Qt / Flutter | UIA 树可能不可见，先 `dump` |
@@ -120,6 +119,15 @@ mod.Write(outPath);
 - **不用重签**：`PublicKeyToken=null` 无强名；Authenticode 只影响属性页，.NET 加载器不校验。
 - **零侵入验证**：整目录复制 → 只替换目标 DLL → 从副本 exe 启动；不写 `%ProgramData%`（ACL 常只给管理员）。
 
+### 2D. Electron / asar 通道（改 renderer 明文 JS）
+
+完整 playbook 见 `references/electron-asar.md`。最小闭环（4 步）：
+
+1. **判 fuse 能不能原地改**：exe 里找哨兵 `dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX`，后 1 字节 version、1 字节数量、N 字节状态；V1 第 4 位（0 起）`EnableEmbeddedAsarIntegrityValidation` 为 `0` 才可原地改，`1` 会拒载。
+2. **找定义点**：`renderer/` 全目录 grep `checkFeatureUnlocked`，取「定义形态」那个共享 store（不是各处调用点）。
+3. **等长替换**：`scripts\asar_patch.py apply --asar <app.asar> --spec edits.json`，`find` 唯一匹配、`replace` 不长于 `find`、空格 pad 回原长；之后 `node --check` 抽出的 entry。
+4. **实测**：`scripts\cdp_eval.mjs eval <url子串> <expr>` 读回 store（UIA 在 Electron 上通常为空）。
+
 ### 3. 生成 manifest
 
 ```powershell
@@ -172,7 +180,7 @@ python scripts\verify-ui-win.py wait  "SomeApp.exe" "VIP" 5              # 只�
 ```
 
 `<window>` 是 1-based 索引，或窗口标题子串。`probe`/`wait` 不点击，`click` 才调用 `InvokePattern`。
-Electron / Flutter / Direct2D 自绘窗口的 UIA 树可能为空，`dump` 看不到节点时改用坐标点击。
+Electron / Flutter / Direct2D 自绘窗口的 UIA 树可能为空，`dump` 看不到节点时改用坐标点击；Electron 优先用 CDP（`scripts\cdp_eval.mjs`，见「Electron 通道」）。
 
 ### 7. 归档案例
 
@@ -188,6 +196,7 @@ if (-not (Test-Path "$DIR\index.md")) {
 
 ## 参考
 
+- `references/electron-asar.md` — Electron / asar 通道完整 playbook（asar 公式、fuse 判读、定义点 vs 调用点、多门禁联动表、CDP 实测、失败模式）
 - `references/dotnet-paywall.md` — .NET IL 补丁完整 playbook（Launcher 陷阱、SDK 集中判定、异步状态机、dnlib 补丁模板、失败模式）
 - `references/case-template.md` — 案例归档模板
 
@@ -198,4 +207,7 @@ if (-not (Test-Path "$DIR\index.md")) {
 - UIA 点不中 → 终端权限低于目标进程（UIPI）；自绘窗口没有 UIA 节点；`<window>` 索引漂移。
 - 实测通过但重启失效 → 校验在共享标志或运行时不变量里，单点补丁不够。
 - 补丁后程序崩 → x86 指令变长，替换字节长度与 `orig_hex` 不等长会截断相邻指令；改回 `revert` 重来。
+- Electron 改完不退/无反应 → 启动环境里带 `ELECTRON_RUN_AS_NODE=1`（exe 被当 Node 跑，exit 9 无输出）；先 `Remove-Item Env:ELECTRON_RUN_AS_NODE`。
+- Electron 改完启动报 asar 校验失败 → 先判 fuse idx4（`EnableEmbeddedAsarIntegrityValidation`）；为 1 时原地改会被拒载。
+- Electron 启动日志指数增长（实测到 GB 级）→ stdout/stderr 重定向到管道后又杀了父进程，EPIPE 死循环；先杀进程再删的日志。
 - 旧 state 干扰：先用干净的 state 目录再跑。
